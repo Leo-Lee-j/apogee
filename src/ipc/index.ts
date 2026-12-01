@@ -1411,22 +1411,17 @@ export const windowControls = {
   async installCloseGuard(prepare: () => Promise<boolean>, failed: (error: unknown) => void): Promise<Unlisten> {
     const w = appWindow
     if (!w) return () => {}
-    let allowed = false
     let pending = false
-    return w.onCloseRequested((event) => {
-      if (allowed) return
+    return w.onCloseRequested(async (event) => {
       event.preventDefault()
       if (pending) return
       pending = true
-      void (async () => {
-        try {
-          if (await prepare()) {
-            allowed = true
-            await w.close()
-          }
-        } catch (error) { allowed = false; failed(error) }
-        finally { pending = false }
-      })()
+      try {
+        // End the confirmed close here: a second close event lets Tauri destroy
+        // outside this try/catch, leaving the UI inert if destruction is rejected.
+        if (await prepare()) await w.destroy()
+      } catch (error) { failed(error) }
+      finally { pending = false }
     })
   },
 

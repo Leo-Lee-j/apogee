@@ -80,6 +80,10 @@ try {
     $status = if ($app.HasExited) { "应用已退出（exit=$($app.ExitCode)）" } else { "应用仍在运行（PID=$($app.Id)）" }
     throw "E2E 失败，exit=$LASTEXITCODE；$status。应用日志：`n$(Get-AppLogs)"
   }
+  if (-not $app.WaitForExit(10000)) {
+    throw "窗口关闭后应用进程未在 10 秒内退出（PID=$($app.Id)）。应用日志：`n$(Get-AppLogs)"
+  }
+  if ($app.ExitCode -ne 0) { throw "应用异常退出（exit=$($app.ExitCode)）。应用日志：`n$(Get-AppLogs)" }
 } finally {
   Stop-ProcessTree $app
   Stop-ProcessTree $vite

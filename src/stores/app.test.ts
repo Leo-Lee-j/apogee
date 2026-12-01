@@ -96,6 +96,31 @@ describe('app workspace lifecycle', () => {
     expect(app.lastError?.message).toBe('close failed')
   })
 
+  it.each(['state', 'environments', 'requests', 'recovery'] as const)(
+    'restores the editable workspace when the %s exit step throws', async stage => {
+      const app = useAppStore()
+      app.shell = 'workspace'
+      const workspace = (await import('./workspace')).useWorkspaceStore()
+      const tabs = (await import('./tabs')).useTabsStore()
+      const recovery = (await import('./editorRecovery')).useEditorRecoveryStore()
+      const steps = {
+        state: vi.spyOn(workspace, 'flushWorkspaceState'),
+        environments: vi.spyOn(workspace, 'saveDirtyEnvironments'),
+        requests: vi.spyOn(tabs, 'flushAll'),
+        recovery: vi.spyOn(recovery, 'prepareLeave'),
+      }
+      steps[stage].mockRejectedValueOnce(new Error('exit save failed'))
+
+      await expect(app.closeWorkspace()).resolves.toBe(false)
+      expect(app.shell).toBe('workspace')
+      expect(app.lastError?.message).toBe('exit save failed')
+      expect(workspaceClose).not.toHaveBeenCalled()
+
+      await expect(app.closeWorkspace()).resolves.toBe(true)
+      expect(app.shell).toBe('launcher')
+    },
+  )
+
   it('waits for workspace and editor saves before handing a verified update to the installer', async () => {
     const app = useAppStore()
     app.shell = 'workspace'

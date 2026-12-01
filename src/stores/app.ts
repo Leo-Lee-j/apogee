@@ -148,22 +148,28 @@ export const useAppStore = defineStore('app', () => {
     shell.value = 'closing'
     const workspace = useWorkspaceStore(), tabs = useTabsStore(), recovery = useEditorRecoveryStore()
     lastError.value = null
-    if (!(await workspace.flushWorkspaceState()) || !(await workspace.saveDirtyEnvironments())) {
-      lastError.value = workspace.lastError ?? normalizeError(new Error('保存工作区失败，请重试'))
-      shell.value = 'workspace'
+    let ready = false
+    try {
+      if (!(await workspace.flushWorkspaceState()) || !(await workspace.saveDirtyEnvironments())) {
+        lastError.value = workspace.lastError ?? normalizeError(new Error('保存工作区失败，请重试'))
+        return false
+      }
+      if (!(await tabs.flushAll())) {
+        lastError.value = tabs.lastError ?? normalizeError(new Error('保存请求失败，请重试'))
+        return false
+      }
+      if (!(await recovery.prepareLeave())) {
+        lastError.value = recovery.lastError
+        return false
+      }
+      ready = true
+      return true
+    } catch (error) {
+      lastError.value = normalizeError(error)
       return false
+    } finally {
+      if (!ready) shell.value = 'workspace'
     }
-    if (!(await tabs.flushAll())) {
-      lastError.value = tabs.lastError ?? normalizeError(new Error('保存请求失败，请重试'))
-      shell.value = 'workspace'
-      return false
-    }
-    if (!(await recovery.prepareLeave())) {
-      lastError.value = recovery.lastError
-      shell.value = 'workspace'
-      return false
-    }
-    return true
   }
 
   async function restart() {

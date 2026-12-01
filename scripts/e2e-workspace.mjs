@@ -402,9 +402,30 @@ try {
   })
   assert.equal(closeProbe.shell, 'workspace')
   assert.ok(closeProbe.tabs.some(tab => tab.dirty && !tab.nodeId), 'accepted close must exercise the unsaved-draft prompt')
+  // Reproduce the installed-build ACL failure. The window must become editable
+  // again, report the failure, and still allow a subsequent close attempt.
+  await page.evaluate(() => {
+    const destroyUrl = window.__TAURI_INTERNALS__.convertFileSrc('plugin:window|destroy', 'ipc')
+    const fetch = window.fetch
+    window.fetch = function (input, init) {
+      if (input === destroyUrl) {
+        window.fetch = fetch
+        return Promise.resolve(new Response('window|destroy not allowed by ACL (E2E)', {
+          headers: { 'Tauri-Response': 'error', 'Content-Type': 'text/plain' },
+        }))
+      }
+      return fetch.call(this, input, init)
+    }
+  })
   await page.getByRole('button', { name: '关闭', exact: true }).click()
   await page.getByRole('button', { name: '放弃修改', exact: true }).click()
-  await page.waitForEvent('close', { timeout: 10_000 })
+  await page.getByText('window|destroy not allowed by ACL (E2E)', { exact: false }).waitFor()
+  await page.waitForFunction(() => !document.querySelector('.app')?.inert)
+  await page.getByRole('textbox', { name: '请求地址', exact: true }).fill('http://127.0.0.1/close-retry')
+  await page.getByRole('button', { name: '关闭', exact: true }).click()
+  const closed = page.waitForEvent('close', { timeout: 10_000 })
+  await page.getByRole('button', { name: '放弃修改', exact: true }).click()
+  await closed
   console.log('E2E PASS: workspace lifecycle and draft recovery; native close cancellation and confirmed exit; container editor retention; atomic copy via IPC; virtual JSON tree and nested paging; Postman body transmission and export/reimport; cancellation; immediate Query/Header/form edits; blank rows; bulk metadata and duplicate/disabled params; form conversion and multipart upload; Path constraints; keyboard and drag ordering')
 } catch (error) {
   console.error(`E2E FAIL: ${error instanceof Error ? error.stack ?? error.message : String(error)}`)
