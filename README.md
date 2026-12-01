@@ -30,6 +30,8 @@ Apogee is built for everyday API testing: open a local workspace, organize endpo
 
 The project is under active development and currently targets **Windows 10/11 x64**. Official macOS and Linux packages are not available yet; roadmap items are not shipped features.
 
+**0.1.3** fixes the Windows close hang in 0.1.2. It also restores the editor if saving or closing fails, protects workspace state during switches, and avoids canceling long requests after 90 seconds. See the [changelog](CHANGELOG.md).
+
 ## Features
 
 - **Organize APIs.** Manage requests with workspaces, collections, and folders, with environment variables and inherited settings. Collections are stored as text files for easy backups and version control with Git.
