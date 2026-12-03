@@ -2,6 +2,7 @@
 import { round2 } from './e2e-round2.mjs'
 import { round3 } from './e2e-round3.mjs'
 import { round4 } from './e2e-round4.mjs'
+import { binaryFixture, checkWorkspaceDetails } from './e2e-details.mjs'
 /**
  * Desktop smoke test for the workspace lifecycle.
  *
@@ -59,6 +60,12 @@ const slowServer = createServer((request, response) => {
       echoedRequests.push({ url: request.url, headers: request.headers, body: Buffer.concat(chunks).toString() })
       if (request.url === '/round2/set-cookie') response.setHeader('Set-Cookie', 'round2_session=fixture; Path=/; HttpOnly')
       if (request.url === '/round2/redirect') { response.statusCode = 302; response.setHeader('Set-Cookie', 'redirected=fixture; Path=/'); response.setHeader('Location', '/round2/needs-cookie') }
+      if (request.url === '/details/binary') {
+        response.setHeader('Content-Type', 'application/octet-stream')
+        response.setHeader('Content-Disposition', "attachment; filename*=UTF-8''" + encodeURIComponent('测试响应.bin'))
+        response.end(binaryFixture)
+        return
+      }
       if (request.url === '/round4/token') { response.setHeader('Content-Type', 'application/json'); response.end(JSON.stringify({ access_token: 'round4-synthetic-access', refresh_token: 'round4-synthetic-refresh', token_type: 'Bearer', expires_in: 3600 })); return }
       response.setHeader('Content-Type', 'application/json')
       response.end(request.url?.startsWith('/tree')
@@ -378,6 +385,7 @@ try {
   await round2(page, root, 'http://127.0.0.1:' + address.port, echoedRequests)
   await round3(page, root, 'http://127.0.0.1:' + address.port, echoedRequests)
   await round4(page, root, 'http://127.0.0.1:' + address.port, echoedRequests)
+  await checkWorkspaceDetails(page, root, 'http://127.0.0.1:' + address.port, external ? externalAppPid : child.pid)
 
   // Remove vault references before testing an accepted close, since the isolated data
   // directory is deleted by the harness after the application exits.

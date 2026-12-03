@@ -21,7 +21,7 @@
     "preview": "vite preview",
     "typecheck": "vue-tsc --noEmit",
     "test": "vitest run",
-    "test:e2e": "pwsh -NoProfile -File scripts/test-e2e-windows.ps1",
+    "test:e2e": "node scripts/run-e2e-windows.mjs",
     "tauri": "tauri",
     "spike:s1": "pwsh -NoProfile -File scripts/measure-s1-windows.ps1 -Runs 20",
     "spike:s1:nobuild": "pwsh -NoProfile -File scripts/measure-s1-windows.ps1 -Runs 20 -SkipBuild",

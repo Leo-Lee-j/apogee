@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, defineAsyncComponent, watch } from 'vue'
+import { ref, computed, defineAsyncComponent, onBeforeUnmount, watch } from 'vue'
 import { fetchResponseRange, ipc, responseUrl, type AppError } from '@/ipc'
 import { isKnownOfficialHeader } from '@/features/commonHeaders'
 import { getResponsePresentation } from '@/features/responsePresentation'
@@ -31,8 +31,29 @@ type CodeMirrorSearchApi = {
 const section = ref<Section>('body')
 const bodyView = ref<BodyView>('pretty')
 const codeTarget = ref<CodeTarget>('windows')
-const copyState = ref('')
-const saveState = ref('')
+const actionState = ref('')
+const copying = ref(false)
+let actionRevision = 0
+let actionTimer: ReturnType<typeof setTimeout> | undefined
+
+function resetActionState() {
+  actionRevision += 1
+  clearTimeout(actionTimer)
+  actionState.value = ''
+  copying.value = false
+  return actionRevision
+}
+
+function showActionState(message: string, revision: number, duration = 3200) {
+  if (revision !== actionRevision) return
+  clearTimeout(actionTimer)
+  actionState.value = message
+  actionTimer = setTimeout(() => {
+    if (revision === actionRevision) actionState.value = ''
+  }, duration)
+}
+
+onBeforeUnmount(resetActionState)
 const saving = ref(false)
 const codeMirrorView = ref<CodeMirrorSearchApi | null>(null)
 
@@ -91,7 +112,6 @@ const presentation = computed(() => resp.value ? getResponsePresentation(resp.va
 const isFileResponse = computed(() => presentation.value?.isFile ?? false)
 const suggestedFileName = computed(() => presentation.value?.suggestedFileName ?? 'response.bin')
 const canSaveResponse = computed(() => Boolean(resp.value && !resp.value.truncated))
-const actionState = computed(() => saveState.value || copyState.value)
 const previewSrc = computed(() => resp.value ? responseUrl(resp.value.id) : '')
 const actualRequest = computed(() =>
   requestError.value
@@ -187,9 +207,10 @@ const timingRows = computed(() => {
 watch(() => resp.value?.id, () => {
   section.value = 'body'
   bodyView.value = isJson.value && resp.value?.syntaxHighlight ? 'pretty' : 'raw'
-  copyState.value = ''
-  saveState.value = ''
 }, { immediate: true })
+
+// 反馈和进行中的复制只属于当前标签、响应及查看项；切换后立即作废。
+watch([() => tabs.activeId, () => resp.value?.id, requestError, section], resetActionState, { flush: 'sync' })
 
 watch([requestError, actualRequest], () => {
   if (!requestError.value) return
@@ -231,37 +252,28 @@ function operationErrorMessage(error: unknown, fallback: string) {
   return error instanceof Error ? error.message : fallback
 }
 
-function showSaveState(message: string) {
-  saveState.value = message
-  window.setTimeout(() => {
-    if (saveState.value === message) saveState.value = ''
-  }, 3200)
-}
-
 async function saveResponse() {
   const current = resp.value
   if (!current || current.truncated || saving.value) return
 
-  const responseId = current.id
+  const revision = resetActionState()
   const fileName = suggestedFileName.value
   saving.value = true
-  saveState.value = ''
   try {
-    const result = await ipc.saveResponse(responseId, fileName)
-    if (result && resp.value?.id === responseId) {
-      showSaveState(`已保存 ${fmtBytes(result.bytesWritten)}`)
-    }
+    const result = await ipc.saveResponse(current.id, fileName)
+    if (result) showActionState(`已保存 ${fmtBytes(result.bytesWritten)}`, revision)
   } catch (error) {
-    if (resp.value?.id === responseId) {
-      showSaveState(operationErrorMessage(error, '保存失败'))
-    }
+    showActionState(operationErrorMessage(error, '保存失败'), revision)
   } finally {
     saving.value = false
   }
 }
 
 async function copyResponse() {
-  if (!resp.value) return
+  const current = resp.value
+  if (!current || copying.value) return
+  const revision = resetActionState()
+  copying.value = true
   try {
     let text = ''
     if (section.value === 'headers') {
@@ -271,31 +283,37 @@ async function copyResponse() {
     } else if (section.value === 'timing') {
       text = timingRows.value.map((row) => `${row.label}: ${row.value == null ? row.note : fmtMs(row.value)}`).join('\n')
     } else {
-      if (resp.value.sizeBytes > 2 * 1024 * 1024) {
-        copyState.value = '响应体超过 2 MB，请保存到文件'
-        window.setTimeout(() => { copyState.value = '' }, 2200)
+      if (current.sizeBytes > 2 * 1024 * 1024) {
+        showActionState('响应体超过 2 MB，请保存到文件', revision)
         return
       }
-      text = resp.value.sizeBytes === 0
+      text = current.sizeBytes === 0
         ? ''
-        : (await fetchResponseRange(resp.value.id, 0, resp.value.sizeBytes)).text
+        : (await fetchResponseRange(current.id, 0, current.sizeBytes)).text
     }
+    // Range 读取期间可能切换请求，过期内容不再写入剪贴板。
+    if (revision !== actionRevision) return
     await navigator.clipboard.writeText(text)
-    copyState.value = '已复制'
+    showActionState('已复制', revision, 1800)
   } catch (error) {
-    copyState.value = error instanceof Error ? error.message : '复制失败'
+    showActionState(operationErrorMessage(error, '复制失败'), revision)
+  } finally {
+    if (revision === actionRevision) copying.value = false
   }
-  window.setTimeout(() => { copyState.value = '' }, 1800)
 }
 
 async function copyText(text: string, success = '已复制') {
+  if (copying.value) return
+  const revision = resetActionState()
+  copying.value = true
   try {
     await navigator.clipboard.writeText(text)
-    copyState.value = success
+    showActionState(success, revision, 1800)
   } catch (error) {
-    copyState.value = error instanceof Error ? error.message : '复制失败'
+    showActionState(operationErrorMessage(error, '复制失败'), revision)
+  } finally {
+    if (revision === actionRevision) copying.value = false
   }
-  window.setTimeout(() => { copyState.value = '' }, 1800)
 }
 </script>
 
@@ -347,7 +365,7 @@ async function copyText(text: string, success = '已复制') {
         {{ resp.truncated ? '响应已截断，不能另存为完整文件' : saving ? '正在保存响应体…' : '另存响应体' }}
       </AppTooltip>
       <AppTooltip v-if="resp && section !== 'actual' && (!isFileResponse || section !== 'body')">
-        <template #trigger><button type="button" class="icon-button" aria-label="复制当前响应内容" @click="copyResponse"><AppIcon :component="IconCopy" :size="15" /></button></template>
+        <template #trigger><button type="button" class="icon-button" aria-label="复制当前响应内容" :disabled="copying" :aria-busy="copying" @click="copyResponse"><AppIcon :component="IconCopy" :size="15" /></button></template>
         复制当前内容
       </AppTooltip>
     </div>
@@ -474,7 +492,7 @@ async function copyText(text: string, success = '已复制') {
               </nav>
               <span class="spacer" />
               <AppTooltip>
-                <template #trigger><button type="button" class="icon-button" aria-label="复制请求代码" @click="copyText(requestCode, '请求代码已复制')"><AppIcon :component="IconCopy" :size="15" /></button></template>
+                <template #trigger><button type="button" class="icon-button" aria-label="复制请求代码" :disabled="copying" :aria-busy="copying" @click="copyText(requestCode, '请求代码已复制')"><AppIcon :component="IconCopy" :size="15" /></button></template>
                 复制当前 cURL
               </AppTooltip>
             </header>

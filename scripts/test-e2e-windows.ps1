@@ -1,4 +1,4 @@
-$root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+﻿$root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $dataDir = Join-Path $root '.apogee-e2e'
 $appPath = Join-Path $root 'target\debug\apogee.exe'
 $viteLog = Join-Path $dataDir 'vite.log'
@@ -13,9 +13,25 @@ function Stop-ProcessTree([System.Diagnostics.Process]$process) {
   & taskkill /PID $process.Id /T /F | Out-Null
 }
 
+function Remove-TestData {
+  if (-not (Test-Path -LiteralPath $dataDir)) { return }
+  $resolved = (Resolve-Path -LiteralPath $dataDir).Path
+  if ($resolved -ne (Join-Path $root '.apogee-e2e')) { throw "Refusing to remove unexpected test directory: $resolved" }
+  # WebView2 may release its lockfile shortly after the host exits.
+  for ($attempt = 0; $attempt -lt 20; $attempt++) {
+    try {
+      Remove-Item -LiteralPath $resolved -Recurse -Force -ErrorAction Stop
+      return
+    } catch {
+      if ($attempt -eq 19) { throw }
+      Start-Sleep -Milliseconds 250
+    }
+  }
+}
+
 function Get-Log([string]$path, [string]$emptyMessage) {
   if (-not (Test-Path -LiteralPath $path)) { return $emptyMessage }
-  return Get-Content -LiteralPath $path -Raw
+  return Get-Content -LiteralPath $path -Raw -Encoding UTF8
 }
 
 function Get-ViteLog {
@@ -37,9 +53,16 @@ function Wait-ForVite([System.Diagnostics.Process]$process) {
       throw "Vite 提前退出（exit=$($process.ExitCode)）。日志：`n$(Get-ViteLog)"
     }
     try {
-      $response = Invoke-WebRequest -NoProxy -UseBasicParsing 'http://localhost:5183/' -TimeoutSec 15
-      if ($response.StatusCode -eq 200) { return }
-      $lastError = "HTTP $($response.StatusCode)"
+      # HttpWebRequest works on Windows PowerShell 5.1 and PowerShell 7.
+      # Disable proxies explicitly so localhost readiness never reaches a proxy.
+      $request = [System.Net.WebRequest]::Create('http://localhost:5183/')
+      $request.Proxy = $null
+      $request.Timeout = 15000
+      $response = $request.GetResponse()
+      try {
+        if ([int]$response.StatusCode -eq 200) { return }
+        $lastError = "HTTP $([int]$response.StatusCode)"
+      } finally { $response.Close() }
     } catch {
       $lastError = $_.Exception.Message
     }
@@ -53,11 +76,7 @@ try {
   if (-not (Test-Path -LiteralPath $appPath)) {
     throw "缺少 debug 应用：$appPath。请先运行 cargo build -p apogee-desktop。"
   }
-  if (Test-Path -LiteralPath $dataDir) {
-    $resolved = (Resolve-Path -LiteralPath $dataDir).Path
-    if ($resolved -ne (Join-Path $root '.apogee-e2e')) { throw "拒绝清理意外目录：$resolved" }
-    Remove-Item -LiteralPath $resolved -Recurse -Force
-  }
+  Remove-TestData
   New-Item -ItemType Directory -Path $dataDir | Out-Null
   New-Item -ItemType Directory -Path $webViewDataDir | Out-Null
 
@@ -65,6 +84,7 @@ try {
   # Vite 静默切换到别的端口、E2E 却持续轮询旧端口。
   $viteCommand = "pnpm exec vite --host localhost --port 5183 --strictPort 1> `"$viteLog`" 2>&1"
   $vite = Start-Process -FilePath 'cmd.exe' -ArgumentList @('/d', '/s', '/c', $viteCommand) -WorkingDirectory $root -WindowStyle Hidden -PassThru
+  $null = $vite.Handle
   Wait-ForVite $vite
 
   # 仅由 Tauri Context 在启动前识别的测试开关；正常运行不设置，绝不暴露 CDP。
@@ -73,6 +93,8 @@ try {
   $env:APOGEE_E2E_CDP_PORT = '9225'
   $env:WEBVIEW2_USER_DATA_FOLDER = $webViewDataDir
   $app = Start-Process -FilePath $appPath -WorkingDirectory $root -WindowStyle Hidden -RedirectStandardOutput $appStdout -RedirectStandardError $appStderr -PassThru
+  # Retain the process handle before exit; .NET Framework otherwise loses ExitCode.
+  $null = $app.Handle
   $env:APOGEE_E2E_EXTERNAL = '1'
   $env:APOGEE_E2E_APP_PID = $app.Id
   & node (Join-Path $root 'scripts\e2e-workspace.mjs')
@@ -87,8 +109,5 @@ try {
 } finally {
   Stop-ProcessTree $app
   Stop-ProcessTree $vite
-  if (Test-Path -LiteralPath $dataDir) {
-    $resolved = (Resolve-Path -LiteralPath $dataDir).Path
-    if ($resolved -eq (Join-Path $root '.apogee-e2e')) { Remove-Item -LiteralPath $resolved -Recurse -Force }
-  }
+  Remove-TestData
 }

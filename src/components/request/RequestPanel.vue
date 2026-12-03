@@ -428,33 +428,34 @@ function patchVersion(value: string | number | null) {
         <strong>接口文档</strong>
         <span>当前配置 · 只读</span>
       </div>
-      <span class="spacer" />
-      <template v-if="documentationMode === 'edit' && bulkKind">
-        <template v-if="bulkEditing">
-          <AppButton quaternary size="small" title="放弃本次批量编辑，返回表格" @click="cancelBulkEdit">取消</AppButton>
-          <AppButton quaternary size="small" class="link" title="应用批量编辑，返回表格" @click="applyBulkEdit">完成</AppButton>
+      <div class="toolbar-actions">
+        <template v-if="documentationMode === 'edit' && bulkKind">
+          <template v-if="bulkEditing">
+            <AppButton quaternary size="small" title="放弃本次批量编辑，返回表格" @click="cancelBulkEdit">取消</AppButton>
+            <AppButton quaternary size="small" class="link" title="应用批量编辑，返回表格" @click="applyBulkEdit">完成</AppButton>
+          </template>
+          <AppButton v-else quaternary size="small" class="link" title="以纯文本批量编辑 key: value 列表" @click="openBulkEdit">批量编辑</AppButton>
         </template>
-        <AppButton v-else quaternary size="small" class="link" title="以纯文本批量编辑 key: value 列表" @click="openBulkEdit">批量编辑</AppButton>
-      </template>
-      <div class="mode-switch" role="group" aria-label="请求区查看模式">
-        <button
-          type="button"
-          class="mode-button"
-          :class="{ on: documentationMode === 'edit' }"
-          :aria-pressed="documentationMode === 'edit'"
-          :disabled="!tab"
-          title="调试请求参数"
-          @click="setPanelMode('edit')"
-        >调试</button>
-        <button
-          type="button"
-          class="mode-button"
-          :class="{ on: documentationMode === 'documentation' }"
-          :aria-pressed="documentationMode === 'documentation'"
-          :disabled="!tab"
-          title="查看当前请求的只读接口文档"
-          @click="setPanelMode('documentation')"
-        >文档</button>
+        <div class="mode-switch" role="group" aria-label="请求区查看模式">
+          <button
+            type="button"
+            class="mode-button"
+            :class="{ on: documentationMode === 'edit' }"
+            :aria-pressed="documentationMode === 'edit'"
+            :disabled="!tab"
+            title="调试请求参数"
+            @click="setPanelMode('edit')"
+          >调试</button>
+          <button
+            type="button"
+            class="mode-button"
+            :class="{ on: documentationMode === 'documentation' }"
+            :aria-pressed="documentationMode === 'documentation'"
+            :disabled="!tab"
+            title="查看当前请求的只读接口文档"
+            @click="setPanelMode('documentation')"
+          >文档</button>
+        </div>
       </div>
     </div>
 
@@ -646,10 +647,11 @@ function patchVersion(value: string | number | null) {
 .req { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; overflow: hidden; }
 .tabs {
   min-height: var(--a-h-toolbar); flex: 0 0 auto;
-  display: flex; align-items: center; gap: 2px; padding: 0 6px;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 4px 8px;
   border-bottom: 1px solid var(--a-border);
 }
-.editor-tabs { display: flex; align-items: center; gap: 2px; min-width: 0; overflow-x: auto; }
+.editor-tabs { display: flex; flex: 1 0 auto; flex-wrap: wrap; align-items: center; gap: 4px; max-width: 100%; min-width: 0; overflow-x: auto; }
+.toolbar-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 4px; margin-left: auto; }
 .documentation-mode-title { display: inline-flex; align-items: baseline; gap: 8px; min-width: 0; white-space: nowrap; }
 .documentation-mode-title strong { color: var(--a-text); font-size: var(--a-fs-sm); font-weight: 600; }
 .documentation-mode-title span { color: var(--a-text-faint); font-size: var(--a-fs-xs); }
@@ -667,7 +669,7 @@ function patchVersion(value: string | number | null) {
 }
 .tabs button:hover { background: var(--a-hover); color: var(--a-text); }
 .tabs button.on { color: var(--a-primary); background: var(--a-selected); box-shadow: none; border-radius: 6px; }
-.tab-item { display: inline-flex; align-items: center; height: 100%; }
+.tab-item { display: inline-flex; flex: 0 0 auto; align-items: center; height: 100%; }
 .badge {
   font-size: var(--a-fs-xs); color: var(--a-text-faint);
   background: var(--a-bg-3); border-radius: var(--a-radius-pill); padding: 0 5px; margin-left: 2px;
