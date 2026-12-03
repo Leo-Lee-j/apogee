@@ -8,6 +8,8 @@ describe('request settings conversion', () => {
     expect(settingBooleanValue(true)).toBe('true')
     expect(settingBooleanValue(false)).toBe('false')
     expect(booleanSetting('inherit')).toBeUndefined()
+    expect(booleanSetting(null)).toBeUndefined()
+    expect(booleanSetting('unsupported')).toBeUndefined()
     expect(booleanSetting('true')).toBe(true)
     expect(booleanSetting('false')).toBe(false)
   })
@@ -18,6 +20,15 @@ describe('request settings conversion', () => {
     expect(numberSetting(-1)).toBeUndefined()
     expect(numberSetting(null)).toBeUndefined()
     expect(numberSetting(Number.NaN)).toBeUndefined()
+  })
+
+  it('preserves an explicit zero redirect limit without turning it into inheritance', () => {
+    expect(numberSetting(0, true)).toBe(0)
+    expect(numberSetting(3, true)).toBe(3)
+    expect(numberSetting(null, true)).toBeUndefined()
+    expect(numberSetting(-1, true)).toBeUndefined()
+    expect(numberSetting(Number.NaN, true)).toBeUndefined()
+    expect(numberSetting(0)).toBeUndefined()
   })
 
   it('keeps only supported HTTP versions', () => {

@@ -4,10 +4,12 @@ import { computed, ref, watch } from 'vue'
 import { AppAlert, AppButton, AppCheckbox, AppIcon, AppInput, AppInputNumber, AppSelect } from '@/components/ui'
 import { ipc, normalizeError, type AuthConfig, type EnvironmentVariable, type RequestSettings, type WorkspaceContainer } from '@/ipc'
 import { useTabsStore } from '@/stores/tabs'
+import { useAppStore } from '@/stores/app'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useEditorRecoveryStore } from '@/stores/editorRecovery'
 import AuthEditor from '@/components/request/AuthEditor.vue'
 import { authSummary } from '@/features/requestAuth'
+import { booleanSetting, settingBooleanValue } from '@/features/requestSettings'
 import WorkspaceContent from '@/components/layout/WorkspaceContent.vue'
 import WorkspaceToolbar from '@/components/layout/WorkspaceToolbar.vue'
 import WorkspaceForm from '@/components/layout/WorkspaceForm.vue'
@@ -18,6 +20,7 @@ import { IconSave } from '@/components/ui/icons'
 const props = defineProps<{ nodeId: string | null }>()
 const tokenFetcher = useOAuth2TokenActions()
 const tabs = useTabsStore()
+const app = useAppStore()
 const workspace = useWorkspaceStore()
 const editors = useEditorRecoveryStore()
 const selectedNodeId = ref(props.nodeId)
@@ -103,7 +106,7 @@ function inheritedBooleanSetting(field: 'followRedirects' | 'verifyTls') {
     const value = layerConfig(layer.id)?.settings[field]
     if (typeof value === 'boolean') return value
   }
-  return true
+  return field === 'verifyTls' ? app.settings.verifyTls : true
 }
 const inheritedFollowRedirects = computed(() => inheritedBooleanSetting('followRedirects'))
 const inheritedVerifyTls = computed(() => inheritedBooleanSetting('verifyTls'))
@@ -122,22 +125,18 @@ function numberSettingPlaceholder(value: number | undefined, defaultValue: numbe
     ? `使用默认值（${defaultValue} ${unit}）`
     : `继承上级（${value} ${unit}）`
 }
-const timeoutPlaceholder = computed(() => numberSettingPlaceholder(inheritedTimeoutMs.value, 30_000, 'ms'))
+const timeoutPlaceholder = computed(() => numberSettingPlaceholder(inheritedTimeoutMs.value, app.settings.timeoutMs, 'ms'))
 const maxRedirectsPlaceholder = computed(() => numberSettingPlaceholder(inheritedMaxRedirects.value, 10, '次'))
 const followRedirectOptions = computed(() => [
-  ...(hasParentLayer.value ? [{ label: `继承上级（${inheritedFollowRedirects.value ? '开启' : '关闭'}）`, value: 'inherit' }] : []),
+  { label: `${hasParentLayer.value ? '继承上级' : '使用默认值'}（${inheritedFollowRedirects.value ? '开启' : '关闭'}）`, value: 'inherit' },
   { label: '开启', value: 'true' },
   { label: '关闭', value: 'false' },
 ])
 const verifyTlsOptions = computed(() => [
-  ...(hasParentLayer.value ? [{ label: `继承上级（${inheritedVerifyTls.value ? '校验' : '忽略'}）`, value: 'inherit' }] : []),
+  { label: `${hasParentLayer.value ? '继承上级' : '使用默认值'}（${inheritedVerifyTls.value ? '校验' : '忽略'}）`, value: 'inherit' },
   { label: '校验', value: 'true' },
   { label: '忽略', value: 'false' },
 ])
-function booleanSelectValue(value: boolean | null | undefined, fallback: boolean) {
-  if (typeof value === 'boolean') return String(value)
-  return hasParentLayer.value ? 'inherit' : String(fallback)
-}
 function patchAuth(next: AuthConfig) { if (container.value) editors.edit({ ...container.value, auth: next }) }
 function authGuard(id: string) { return () => !saving.value && selectedNodeId.value === id && container.value?.id === id }
 function patchSettings(delta: Partial<RequestSettings>) { if (container.value) editors.edit({ ...container.value, settings: { ...settings.value, ...delta } }) }
@@ -154,15 +153,16 @@ function removeVariable(index: number) {
   if (container.value) patchVariables((container.value.variables ?? []).filter((_item, itemIndex) => itemIndex !== index))
 }
 function patchBooleanSetting(field: 'followRedirects' | 'verifyTls', value: string | number | null) {
-  patchSettings({ [field]: value === 'inherit' ? undefined : value === 'true' } as Partial<RequestSettings>)
+  patchSettings({ [field]: booleanSetting(value) } as Partial<RequestSettings>)
 }
 function layerConfig(id: string) { return editors.containers[id]?.value ?? chainConfigs.value.get(id) }
 function settingsSummary(value: RequestSettings | undefined) {
   if (!value) return '正在读取...'
   const parts = []
-  if (value.timeoutMs !== undefined) parts.push(`超时 ${value.timeoutMs}ms`)
-  if (value.followRedirects !== undefined) parts.push(value.followRedirects ? '跟随重定向' : '不跟随重定向')
-  if (value.verifyTls !== undefined) parts.push(value.verifyTls ? '校验 TLS' : '忽略 TLS')
+  if (value.timeoutMs != null) parts.push(`超时 ${value.timeoutMs}ms`)
+  if (value.maxRedirects != null) parts.push(`最大重定向 ${value.maxRedirects} 次`)
+  if (value.followRedirects != null) parts.push(value.followRedirects ? '跟随重定向' : '不跟随重定向')
+  if (value.verifyTls != null) parts.push(value.verifyTls ? '校验 TLS' : '忽略 TLS')
   return parts.length ? parts.join(' · ') : '未设置请求参数'
 }
 async function save() {
@@ -211,7 +211,7 @@ async function reload() {
         <AuthEditor allow-auto-refresh :key="container.id" :value="auth" :allow-inherit="hasParentLayer"
           :inherit-label="`继承上级（${authSummary(inheritedAuth)}）`" :can-edit="authGuard(container.id)" :fetch-token="tokenFetcher(container.id, settings, authGuard(container.id), container.id, false, undefined, () => persistedAuth)" @update:value="patchAuth" @token-updated="persistedAuth = $event" />
       </section>
-      <section class="config-block editor"><header class="section-head"><strong>请求设置</strong></header><WorkspaceForm class="settings-grid" :columns="2"><WorkspaceField label="超时（ms）"><AppInputNumber :value="settings.timeoutMs ?? null" :min="1" clearable :placeholder="timeoutPlaceholder" @update:value="patchSettings({ timeoutMs: $event ?? undefined })" /></WorkspaceField><WorkspaceField label="最大重定向"><AppInputNumber :value="settings.maxRedirects ?? null" :min="0" :max="100" clearable :placeholder="maxRedirectsPlaceholder" @update:value="patchSettings({ maxRedirects: $event ?? undefined })" /></WorkspaceField><WorkspaceField label="跟随重定向"><AppSelect :value="booleanSelectValue(settings.followRedirects, inheritedFollowRedirects)" :options="followRedirectOptions" @update:value="patchBooleanSetting('followRedirects', $event)" /></WorkspaceField><WorkspaceField label="校验 TLS"><AppSelect :value="booleanSelectValue(settings.verifyTls, inheritedVerifyTls)" :options="verifyTlsOptions" @update:value="patchBooleanSetting('verifyTls', $event)" /></WorkspaceField></WorkspaceForm></section>
+      <section class="config-block editor"><header class="section-head"><strong>请求设置</strong></header><WorkspaceForm class="settings-grid" :columns="2"><WorkspaceField label="超时（ms）"><AppInputNumber :value="settings.timeoutMs ?? null" :min="1" clearable :placeholder="timeoutPlaceholder" @update:value="patchSettings({ timeoutMs: $event ?? undefined })" /></WorkspaceField><WorkspaceField label="最大重定向"><AppInputNumber :value="settings.maxRedirects ?? null" :min="0" :max="100" clearable :placeholder="maxRedirectsPlaceholder" @update:value="patchSettings({ maxRedirects: $event ?? undefined })" /></WorkspaceField><WorkspaceField label="跟随重定向"><AppSelect :value="settingBooleanValue(settings.followRedirects)" :options="followRedirectOptions" @update:value="patchBooleanSetting('followRedirects', $event)" /></WorkspaceField><WorkspaceField label="校验 TLS"><AppSelect :value="settingBooleanValue(settings.verifyTls)" :options="verifyTlsOptions" @update:value="patchBooleanSetting('verifyTls', $event)" /></WorkspaceField></WorkspaceForm></section>
       <section class="config-block editor variable-scope"><header class="section-head"><strong>本层变量</strong><AppButton quaternary size="small" @click="addVariable">添加变量</AppButton></header><p class="scope-hint">当前集合或文件夹中的变量会覆盖全局变量，并可由更近的文件夹、环境或运行时变量覆盖。</p><div v-for="(variable, index) in (container.variables ?? [])" :key="variable.id" class="scope-variable"><AppCheckbox :checked="variable.enabled" :aria-label="`启用变量 ${variable.key}`" @update:checked="updateVariable(index, { enabled: $event })"/><AppInput :value="variable.key" placeholder="变量名" @update:value="updateVariable(index, { key: $event })"/><AppInput :value="variable.value" placeholder="变量值" @update:value="updateVariable(index, { value: $event })"/><AppButton quaternary circle size="small" title="删除变量" @click="removeVariable(index)">删除</AppButton></div><div v-if="(container.variables ?? []).length === 0" class="scope-hint">本层没有变量。</div></section>
       </div></template>
       </WorkspaceContent>

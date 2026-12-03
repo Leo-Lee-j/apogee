@@ -7,11 +7,15 @@ export function settingBooleanValue(value: boolean | null | undefined): Inherite
 }
 
 export function booleanSetting(value: string | number | null): boolean | undefined {
-  return value === 'inherit' ? undefined : value === 'true'
+  if (value === 'true') return true
+  if (value === 'false') return false
+  return undefined
 }
 
-export function numberSetting(value: number | null): number | undefined {
-  return value === null || !Number.isFinite(value) || value <= 0 ? undefined : Math.round(value)
+export function numberSetting(value: number | null, allowZero = false): number | undefined {
+  if (value === null || !Number.isFinite(value) || value < 0) return undefined
+  const rounded = Math.round(value)
+  return rounded === 0 && !allowZero ? undefined : rounded
 }
 
 export function httpVersionSetting(value: string | number | null): RequestSettings['httpVersion'] {

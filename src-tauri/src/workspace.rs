@@ -4752,6 +4752,97 @@ durationMs: 2
     }
 
     #[test]
+    fn inheritance_preserves_zero_false_and_follows_saved_parent_changes() {
+        let fixture = CollectionTransactionFixture::new();
+        let repository = &fixture.repository;
+        let parent_id = repository
+            .locate(fixture.request_id)
+            .unwrap()
+            .node
+            .parent_id
+            .unwrap();
+        let folder = repository
+            .create_folder(parent_id, "nested".into())
+            .unwrap()
+            .nodes
+            .into_iter()
+            .find(|node| node.parent_id == Some(parent_id) && node.is_folder)
+            .unwrap();
+        let request = repository
+            .create_request(folder.id, "inherited".into())
+            .unwrap();
+        let mut collection = repository.read_container(fixture.id).unwrap();
+        collection.auth = AuthConfig::Bearer {
+            token: "parent-fixture".into(),
+        };
+        collection.settings = RequestSettings {
+            timeout_ms: Some(1000),
+            follow_redirects: Some(true),
+            max_redirects: Some(10),
+            verify_tls: Some(true),
+            http_version: Some(apogee_core::request::HttpVersion::Http1),
+            encode_url: Some(true),
+            send_cookies: Some(true),
+            proxy_url: Some("http://127.0.0.1:8080".into()),
+            retry_count: Some(3),
+            retry_backoff_ms: Some(100),
+        };
+        repository.save_container(collection.clone()).unwrap();
+        let mut nested = repository.read_container(folder.id).unwrap();
+        nested.settings = RequestSettings {
+            follow_redirects: Some(false),
+            max_redirects: Some(0),
+            verify_tls: Some(false),
+            http_version: Some(apogee_core::request::HttpVersion::Http2),
+            encode_url: Some(false),
+            send_cookies: Some(false),
+            retry_count: Some(0),
+            retry_backoff_ms: Some(0),
+            ..Default::default()
+        };
+        repository.save_container(nested.clone()).unwrap();
+        let mut override_spec = request.spec.clone();
+        override_spec.auth = AuthConfig::None;
+        override_spec.settings.timeout_ms = Some(3000);
+        override_spec.settings.proxy_url = Some("direct://".into());
+        let resolved = repository
+            .resolve_request_inheritance(request.id, override_spec)
+            .unwrap();
+        let expected = RequestSettings {
+            timeout_ms: Some(3000),
+            proxy_url: Some("direct://".into()),
+            ..nested.settings.clone()
+        };
+        assert_eq!(
+            serde_json::to_value(resolved.settings).unwrap(),
+            serde_json::to_value(expected).unwrap()
+        );
+        assert!(matches!(resolved.auth, AuthConfig::None));
+
+        // Clearing an override restores the whole ancestor chain, not the engine defaults.
+        nested.settings = RequestSettings::default();
+        repository.save_container(nested).unwrap();
+        collection.settings.timeout_ms = Some(9000);
+        collection.settings.verify_tls = Some(false);
+        collection.auth = AuthConfig::None;
+        repository.save_container(collection.clone()).unwrap();
+        let stored = repository.read_request(request.id).unwrap();
+        let resolved = repository
+            .resolve_request_inheritance(request.id, stored.spec.clone())
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(resolved.settings).unwrap(),
+            serde_json::to_value(collection.settings).unwrap()
+        );
+        assert!(matches!(resolved.auth, AuthConfig::None));
+        assert!(matches!(stored.spec.auth, AuthConfig::Inherit));
+        assert_eq!(
+            serde_json::to_value(stored.spec.settings).unwrap(),
+            serde_json::to_value(RequestSettings::default()).unwrap()
+        );
+    }
+
+    #[test]
     fn legacy_history_moves_to_application_runtime_directory() {
         let root =
             std::env::temp_dir().join(format!("apogee-history-migration-{}", Uuid::new_v4()));

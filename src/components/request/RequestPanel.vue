@@ -399,7 +399,7 @@ function patchBooleanSetting(field: 'followRedirects' | 'verifyTls' | 'sendCooki
 }
 
 function patchNumberSetting(field: 'timeoutMs' | 'maxRedirects', value: number | null) {
-  patchTab({ settings: { ...tab.value?.settings, [field]: numberSetting(value) } })
+  patchTab({ settings: { ...tab.value?.settings, [field]: numberSetting(value, field === 'maxRedirects') } })
 }
 
 function patchVersion(value: string | number | null) {
