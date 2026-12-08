@@ -3,6 +3,7 @@ import { round2 } from './e2e-round2.mjs'
 import { round3 } from './e2e-round3.mjs'
 import { round4 } from './e2e-round4.mjs'
 import { binaryFixture, checkWorkspaceDetails } from './e2e-details.mjs'
+import { curlExport } from './e2e-curl-export.mjs'
 /**
  * Desktop smoke test for the workspace lifecycle.
  *
@@ -382,6 +383,7 @@ try {
   await page.locator('.container-config').getByRole('button', { name: '保存', exact: true }).click()
   await page.getByText('未保存修改', { exact: true }).waitFor({ state: 'hidden' })
 
+  await curlExport(page)
   await round2(page, root, 'http://127.0.0.1:' + address.port, echoedRequests)
   await round3(page, root, 'http://127.0.0.1:' + address.port, echoedRequests)
   await round4(page, root, 'http://127.0.0.1:' + address.port, echoedRequests)

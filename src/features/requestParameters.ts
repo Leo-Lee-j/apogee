@@ -6,22 +6,28 @@ export interface ParameterParseResult { rows: KeyValue[]; errors: ParameterParse
 
 /** URL 中的三种 Path 占位符；authority、Query 和 fragment 不参与识别。 */
 export function pathParameterNames(url: string): string[] {
+  const names = new Set<string>()
+  replacePathParameters(url, (name, token) => { names.add(name); return token })
+  return [...names]
+}
+
+/** 只替换路径中的完整占位符；调用方负责值编码，替换值不再次参与扫描。 */
+export function replacePathParameters(url: string, replace: (name: string, token: string) => string): string {
   const address = url.trim().split(/[?#]/, 1)[0] ?? ''
   const authority = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//.exec(address)?.[0].length
     ?? (address.startsWith('//') ? 2 : 0)
   const start = address.startsWith('/') && !authority ? 0 : address.indexOf('/', authority)
-  if (start < 0) return []
+  if (start < 0) return url
   const path = address.slice(start)
-  const names = new Set<string>()
   const pattern = /\{\{([A-Za-z_][A-Za-z0-9_-]*)\}\}|\{([A-Za-z_][A-Za-z0-9_-]*)\}|:([A-Za-z_][A-Za-z0-9_-]*)/g
-  for (const match of path.matchAll(pattern)) {
-    const before = path[match.index - 1]
-    const after = path[match.index + match[0].length]
-    if (match[3] ? before !== '/' : before === '{' || after === '}') continue
-    const name = match[1] ?? match[2] ?? match[3]
-    if (name) names.add(name)
-  }
-  return [...names]
+  const replaced = path.replace(pattern, (token: string, double: string | undefined, single: string | undefined, colon: string | undefined, offset: number) => {
+    const before = path[offset - 1]
+    const after = path[offset + token.length]
+    if (colon ? before !== '/' : before === '{' || after === '}') return token
+    return replace((double ?? single ?? colon)!, token)
+  })
+  const trimmed = url.trim()
+  return trimmed.slice(0, start) + replaced + trimmed.slice(address.length)
 }
 
 /** 新行一次提交全部字段，不能依赖父组件下一次渲染才能合并字段。 */

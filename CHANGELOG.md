@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- 请求地址栏增加 cURL 模板导出，支持 Bash / Git Bash / WSL 与 PowerShell 7.3+ 的命令预览、复制及错误提示。使用当前未保存编辑，保留变量占位符，并提示继承鉴权、环境与 Cookie 会话需要补全。
+
+### Fixed
+
+- cURL 导出按完整 Path 占位符替换，并在 URL fragment 前追加 Query；尊重手写鉴权和 Content-Type，保留重复参数与空值，避免将 form-data 文本中的 @ / < 误作文件读取。
+
 ## [0.1.3] - 2026-12-01
 
 ### Fixed
