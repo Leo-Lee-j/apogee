@@ -15,6 +15,8 @@
 
 mod preparation;
 #[cfg(test)]
+mod redirect_tests;
+#[cfg(test)]
 mod session_tests;
 pub use preparation::{execute_prepared, execute_prepared_with_session, PreparedRequest};
 
@@ -655,6 +657,16 @@ mod tests {
         assert!(request.body().is_some());
         drop(request);
 
+        binary.headers = vec![kv(" cOnTeNt-LeNgTh ", "3", true)];
+        let request = built(&binary);
+        assert_eq!(header_values(&request, "content-length"), vec!["3"]);
+        drop(request);
+
+        binary.headers[0].enabled = false;
+        let request = built(&binary);
+        assert_eq!(header_values(&request, "content-length"), vec!["9"]);
+        drop(request);
+
         let mut multipart = spec("https://a.test/upload");
         multipart.method = "POST".into();
         multipart.body = Body::FormData {
@@ -1113,6 +1125,7 @@ struct PoolKey {
     verify_tls: bool,
     http_version: HttpVersion,
     follow_redirects: bool,
+    same_origin_redirects_only: bool,
     max_redirects: u8,
     proxy_url: Option<String>,
 }
@@ -1159,12 +1172,13 @@ fn ensure_crypto_provider() {
 /// §4.5 要求连接池复用与 DNS 缓存。每次请求新建 `Client` 会把两者都丢掉，
 /// 「请求发送开销 < 5ms」直接打穿。
 pub(crate) fn client_for(settings: &ResolvedSettings) -> Result<reqwest::Client, AppError> {
-    client_for_session(settings, None)
+    client_for_session(settings, None, false)
 }
 
 fn client_for_session(
     settings: &ResolvedSettings,
     session: Option<&HttpSession>,
+    same_origin_redirects_only: bool,
 ) -> Result<reqwest::Client, AppError> {
     ensure_crypto_provider();
 
@@ -1172,6 +1186,7 @@ fn client_for_session(
         verify_tls: settings.verify_tls,
         http_version: settings.http_version,
         follow_redirects: settings.follow_redirects,
+        same_origin_redirects_only,
         max_redirects: settings.max_redirects,
         proxy_url: settings.proxy_url.clone(),
     };
@@ -1188,7 +1203,22 @@ fn client_for_session(
     }
 
     let redirect = if settings.follow_redirects {
-        reqwest::redirect::Policy::limited(settings.max_redirects as usize)
+        let limited = reqwest::redirect::Policy::limited(settings.max_redirects as usize);
+        reqwest::redirect::Policy::custom(move |attempt| {
+            // reqwest does not strip custom API-key / Secret headers on redirects.
+            // Compare origins (including scheme and port), and return the 3xx response
+            // before any credential can leave the original origin.
+            if same_origin_redirects_only
+                && attempt
+                    .previous()
+                    .first()
+                    .is_some_and(|original| original.origin() != attempt.url().origin())
+            {
+                attempt.stop()
+            } else {
+                limited.redirect(attempt)
+            }
+        })
     } else {
         reqwest::redirect::Policy::none()
     };
@@ -1385,7 +1415,16 @@ async fn execute_inner(
         settings.follow_redirects = false;
     }
     let session = session.filter(|_| resolved.settings.send_cookies.unwrap_or(true));
-    let client = client_for_session(&settings, session)?;
+    let same_origin_redirects_only = matches!(
+        resolved.auth,
+        AuthConfig::ApiKey {
+            location: ApiKeyIn::Header,
+            ..
+        }
+    ) || resolved.headers.iter().any(|header| {
+        header.enabled && !header.key.trim().is_empty() && is_sensitive_snapshot_row(header)
+    });
+    let client = client_for_session(&settings, session, same_origin_redirects_only)?;
     let (request, url) = build_request(&client, &resolved)?;
     let mut actual_request = snapshot_request(&request, &resolved, &sensitive_values);
     if !request.headers().contains_key(reqwest::header::COOKIE) {
@@ -1821,9 +1860,11 @@ fn apply_body(
                     .hint(Hint::new("在 Body 面板填写要上传的本地文件路径")));
             }
             let (stream, length) = open_stream(path)?;
-            Ok(builder
-                .body(stream)
-                .header(reqwest::header::CONTENT_LENGTH, length))
+            builder = builder.body(stream);
+            if !user_headers.contains("content-length") {
+                builder = builder.header(reqwest::header::CONTENT_LENGTH, length);
+            }
+            Ok(builder)
         }
         Body::FormData { rows } => {
             if user_headers.contains("content-type") {
